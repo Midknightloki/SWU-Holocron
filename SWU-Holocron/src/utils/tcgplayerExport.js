@@ -6,16 +6,17 @@
  * TCGplayer Web ("Mass Entry") with zero manual editing needed:
  *
  * Syntax:
- *   [Quantity] [Card Name] - [Subtitle] [SET] (optional: (Foil))
- *   [Quantity] [Card Name] [SET] (optional: (Foil))
+ *   [Quantity] [Card Name] - [Subtitle] [SET] [Number] (optional: (Foil))
+ *   [Quantity] [Card Name] [SET] [Number] (optional: (Foil))
  *
  * Rules:
  *   1. Subtitle is required for cards with subtitles (separated by " - ")
  *   2. Set code must be bracketed in uppercase, e.g. [SOR], [SHD], [TWI]
- *   3. Diacritics are stripped (Chirrut Îmwe -> Chirrut Imwe) for ASCII catalog match
- *   4. Curly/smart apostrophes/quotes are normalized to straight ASCII
- *   5. Foil indicator "(Foil)" is appended when card is foil
- *   6. No headers, comments, or blank lines (which break TCGplayer's parser)
+ *   3. Collector / card number is included to resolve specific printings
+ *   4. Diacritics are stripped (Chirrut Îmwe -> Chirrut Imwe) for ASCII catalog match
+ *   5. Curly/smart apostrophes/quotes are normalized to straight ASCII
+ *   6. Foil indicator "(Foil)" is appended when card is foil
+ *   7. No headers, comments, or blank lines (which break TCGplayer's parser)
  *
  * @environment:none — pure functions, safe everywhere
  */
@@ -38,6 +39,28 @@ export function normalizeTCGPlayerString(text) {
     .replace(/[\u201C\u201D\u201E\u201F]/g, '"') // Straight double quotes
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Normalizes card/collector number for TCGplayer lookup.
+ * Formats pure numeric values padded to 3 digits (e.g. 8 -> 008, 008 -> 008, 101 -> 101),
+ * stripping fraction totals (008/252 -> 008) which break Mass Entry parsing.
+ *
+ * @param {string|number} number
+ * @returns {string}
+ */
+export function normalizeTCGPlayerNumber(number) {
+  if (number === null || number === undefined || number === '') return '';
+  const str = String(number).trim();
+  if (str.includes('/')) {
+    const part = str.split('/')[0].trim();
+    if (/^\d+$/.test(part)) return part.padStart(3, '0');
+    return part;
+  }
+  if (/^\d+$/.test(str)) {
+    return str.padStart(3, '0');
+  }
+  return str;
 }
 
 /**
@@ -72,19 +95,29 @@ export function formatTCGPlayerCardName(name, subtitle) {
  * @param {string} options.name
  * @param {string} [options.subtitle]
  * @param {string} [options.set]
+ * @param {string|number} [options.number]
  * @param {boolean} [options.isFoil=false]
  * @returns {string}
  */
-export function formatTCGPlayerLine({ qty = 1, name = '', subtitle = '', set = '', isFoil = false } = {}) {
+export function formatTCGPlayerLine({
+  qty = 1,
+  name = '',
+  subtitle = '',
+  set = '',
+  number = '',
+  isFoil = false,
+} = {}) {
   const cardTitle = formatTCGPlayerCardName(name, subtitle);
   if (!cardTitle) return '';
 
   const quantity = Math.max(1, parseInt(qty, 10) || 1);
   const cleanSet = normalizeTCGPlayerString(set).toUpperCase();
   const setPart = cleanSet ? ` [${cleanSet}]` : '';
+  const cleanNumber = normalizeTCGPlayerNumber(number);
+  const numPart = cleanNumber ? ` ${cleanNumber}` : '';
   const foilPart = isFoil ? ' (Foil)' : '';
 
-  return `${quantity} ${cardTitle}${setPart}${foilPart}`;
+  return `${quantity} ${cardTitle}${setPart}${numPart}${foilPart}`;
 }
 
 /**
@@ -134,11 +167,14 @@ export function exportDeckToTCGPlayer(deck, cardDatabase = null) {
 
   const getCardDetails = (cardId) => {
     const card = resolveCardFromDatabase(cardId, cardDatabase);
-    const setFallback = cardId.includes('_') ? cardId.split('_')[0] : '';
+    const parts = cardId && cardId.includes('_') ? cardId.split('_') : [];
+    const setFallback = parts[0] || '';
+    const numberFallback = parts[1] || '';
     return {
       name: card?.Name || card?.name || cardId,
       subtitle: card?.Subtitle || card?.subtitle || '',
       set: card?.Set || card?.set || setFallback,
+      number: card?.Number || card?.number || numberFallback,
     };
   };
 
@@ -189,6 +225,7 @@ export function exportDeckToTCGPlayer(deck, cardDatabase = null) {
         name: entry.name,
         subtitle: entry.subtitle,
         set: entry.set,
+        number: entry.number,
       })
     );
   }
@@ -219,11 +256,14 @@ export function exportShoppingListToTCGPlayer(gapCards, options = {}) {
 
     const name = card.Name || card.name || item.cardName || cardId;
     const subtitle = card.Subtitle || card.subtitle || '';
-    const setFallback = cardId && cardId.includes('_') ? cardId.split('_')[0] : '';
+    const parts = cardId && cardId.includes('_') ? cardId.split('_') : [];
+    const setFallback = parts[0] || '';
+    const numberFallback = parts[1] || '';
     const set = card.Set || card.set || setFallback;
+    const number = card.Number || card.number || numberFallback;
     const isFoil = Boolean(foilRows[cardId]);
 
-    const line = formatTCGPlayerLine({ qty, name, subtitle, set, isFoil });
+    const line = formatTCGPlayerLine({ qty, name, subtitle, set, number, isFoil });
     if (line) lines.push(line);
   }
 
@@ -248,6 +288,7 @@ export function exportListToTCGPlayer(lines) {
       name: l.name,
       subtitle: l.subtitle,
       set: l.set,
+      number: l.number,
       isFoil,
     });
     if (line) out.push(line);

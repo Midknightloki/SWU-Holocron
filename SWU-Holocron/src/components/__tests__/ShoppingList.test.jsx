@@ -373,7 +373,7 @@ describe('ShoppingList fallback prices', () => {
 
     await user.click(copyBtn);
 
-    expect(writeTextMock).toHaveBeenCalledWith('1 Director Krennic [SOR]');
+    expect(writeTextMock).toHaveBeenCalledWith('1 Director Krennic [SOR] 001');
     expect(await screen.findByText('Copied!')).toBeInTheDocument();
   });
 });

@@ -302,8 +302,8 @@ describe('ListView', () => {
       expect(writeTextMock).toHaveBeenCalled();
     });
     const copiedText = writeTextMock.mock.calls[0][0];
-    expect(copiedText).toContain('Vader [SOR]');
-    expect(copiedText).toContain('Luke [SOR]');
+    expect(copiedText).toContain('Vader [SOR] 010');
+    expect(copiedText).toContain('Luke [SOR] 020');
     expect(screen.getByRole('button', { name: /Copied for TCGplayer!/i })).toBeInTheDocument();
   });
 });

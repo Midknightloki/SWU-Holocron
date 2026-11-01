@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   normalizeTCGPlayerString,
+  normalizeTCGPlayerNumber,
   formatTCGPlayerCardName,
   formatTCGPlayerLine,
   exportDeckToTCGPlayer,
@@ -31,6 +32,33 @@ describe('tcgplayerExport', () => {
       expect(normalizeTCGPlayerString(null)).toBe('');
       expect(normalizeTCGPlayerString(undefined)).toBe('');
       expect(normalizeTCGPlayerString(123)).toBe('');
+    });
+  });
+
+  describe('normalizeTCGPlayerNumber', () => {
+    it('pads pure numeric integers to 3 digits', () => {
+      expect(normalizeTCGPlayerNumber(8)).toBe('008');
+      expect(normalizeTCGPlayerNumber('8')).toBe('008');
+      expect(normalizeTCGPlayerNumber('42')).toBe('042');
+      expect(normalizeTCGPlayerNumber('101')).toBe('101');
+      expect(normalizeTCGPlayerNumber('008')).toBe('008');
+    });
+
+    it('strips fraction total/denominator from collector number', () => {
+      expect(normalizeTCGPlayerNumber('008/252')).toBe('008');
+      expect(normalizeTCGPlayerNumber('5/252')).toBe('005');
+      expect(normalizeTCGPlayerNumber('101/264')).toBe('101');
+    });
+
+    it('preserves alphanumeric variant/suffix strings', () => {
+      expect(normalizeTCGPlayerNumber('059F')).toBe('059F');
+      expect(normalizeTCGPlayerNumber('P1')).toBe('P1');
+    });
+
+    it('handles empty, null, and undefined safely', () => {
+      expect(normalizeTCGPlayerNumber('')).toBe('');
+      expect(normalizeTCGPlayerNumber(null)).toBe('');
+      expect(normalizeTCGPlayerNumber(undefined)).toBe('');
     });
   });
 
@@ -94,6 +122,28 @@ describe('tcgplayerExport', () => {
       expect(line).toBe('1 Queen Amidala - Championing Her People [SEC]');
     });
 
+    it('includes collector number at the end when provided', () => {
+      const line = formatTCGPlayerLine({
+        qty: 1,
+        name: 'Queen Amidala',
+        subtitle: 'Championing Her People',
+        set: 'SEC',
+        number: '101',
+      });
+      expect(line).toBe('1 Queen Amidala - Championing Her People [SEC] 101');
+    });
+
+    it('pads pure numeric card number to 3 digits', () => {
+      const line = formatTCGPlayerLine({
+        qty: 1,
+        name: 'Hera Syndulla',
+        subtitle: "Spectres' General",
+        set: 'SOR',
+        number: 8,
+      });
+      expect(line).toBe("1 Hera Syndulla - Spectres' General [SOR] 008");
+    });
+
     it('uppercases lowercase set codes', () => {
       const line = formatTCGPlayerLine({
         qty: 2,
@@ -103,15 +153,16 @@ describe('tcgplayerExport', () => {
       expect(line).toBe('2 Takedown [SOR]');
     });
 
-    it('appends (Foil) when isFoil is true', () => {
+    it('appends (Foil) when isFoil is true after collector number', () => {
       const line = formatTCGPlayerLine({
         qty: 1,
         name: 'Luke Skywalker',
         subtitle: 'Faithful Friend',
         set: 'SOR',
+        number: '005',
         isFoil: true,
       });
-      expect(line).toBe('1 Luke Skywalker - Faithful Friend [SOR] (Foil)');
+      expect(line).toBe('1 Luke Skywalker - Faithful Friend [SOR] 005 (Foil)');
     });
 
     it('omits set brackets if set code is not provided', () => {
@@ -144,7 +195,7 @@ describe('tcgplayerExport', () => {
       JTL_045: { Name: 'R2-D2', Subtitle: 'Astromech Droid', Set: 'JTL', Number: '045' },
     };
 
-    it('exports a complete deck with leader, base, and sorted main/sideboard cards', () => {
+    it('exports a complete deck with leader, base, and sorted main/sideboard cards with card numbers', () => {
       const deck = {
         name: 'Hera Deck',
         leaderId: 'SOR_008',
@@ -163,11 +214,11 @@ describe('tcgplayerExport', () => {
       const lines = result.split('\n');
 
       expect(lines).toEqual([
-        "1 Hera Syndulla - Spectres' General [SOR]",
-        '1 Chopper Base [SOR]',
-        '3 Consular Security Force [SOR]',
-        '3 R2-D2 - Astromech Droid [JTL]',
-        '1 The Force Is With Me [SOR]',
+        "1 Hera Syndulla - Spectres' General [SOR] 008",
+        '1 Chopper Base [SOR] 021',
+        '3 Consular Security Force [SOR] 050',
+        '3 R2-D2 - Astromech Droid [JTL] 045',
+        '1 The Force Is With Me [SOR] 200',
       ]);
     });
 
@@ -183,10 +234,10 @@ describe('tcgplayerExport', () => {
       const result = exportDeckToTCGPlayer(deck, cardDatabase);
       const lines = result.split('\n');
 
-      expect(lines[0]).toBe("1 Hera Syndulla - Spectres' General [SOR]");
-      expect(lines[1]).toBe('1 Darth Vader - Dark Lord of the Sith [SOR]');
-      expect(lines[2]).toBe('1 Chopper Base [SOR]');
-      expect(lines[3]).toBe('1 Consular Security Force [SOR]');
+      expect(lines[0]).toBe("1 Hera Syndulla - Spectres' General [SOR] 008");
+      expect(lines[1]).toBe('1 Darth Vader - Dark Lord of the Sith [SOR] 010');
+      expect(lines[2]).toBe('1 Chopper Base [SOR] 021');
+      expect(lines[3]).toBe('1 Consular Security Force [SOR] 050');
     });
 
     it('supports cardDatabase as an Array or Map', () => {
@@ -198,17 +249,17 @@ describe('tcgplayerExport', () => {
 
       // Array
       const arrayResult = exportDeckToTCGPlayer(deck, Object.values(cardDatabase));
-      expect(arrayResult).toContain("1 Hera Syndulla - Spectres' General [SOR]");
-      expect(arrayResult).toContain('1 Chopper Base [SOR]');
-      expect(arrayResult).toContain('2 Consular Security Force [SOR]');
+      expect(arrayResult).toContain("1 Hera Syndulla - Spectres' General [SOR] 008");
+      expect(arrayResult).toContain('1 Chopper Base [SOR] 021');
+      expect(arrayResult).toContain('2 Consular Security Force [SOR] 050');
 
       // Map
       const mapDb = new Map(Object.entries(cardDatabase));
       const mapResult = exportDeckToTCGPlayer(deck, mapDb);
-      expect(mapResult).toContain("1 Hera Syndulla - Spectres' General [SOR]");
+      expect(mapResult).toContain("1 Hera Syndulla - Spectres' General [SOR] 008");
     });
 
-    it('falls back to extracting set from card ID if card is missing in database', () => {
+    it('falls back to extracting set and number from card ID if card is missing in database', () => {
       const deck = {
         leaderId: 'UNKNOWN_999',
         baseId: 'SOR_021',
@@ -216,9 +267,9 @@ describe('tcgplayerExport', () => {
       };
 
       const result = exportDeckToTCGPlayer(deck, cardDatabase);
-      expect(result).toContain('1 UNKNOWN_999 [UNKNOWN]');
-      expect(result).toContain('1 Chopper Base [SOR]');
-      expect(result).toContain('3 SHD_001 [SHD]');
+      expect(result).toContain('1 UNKNOWN_999 [UNKNOWN] 999');
+      expect(result).toContain('1 Chopper Base [SOR] 021');
+      expect(result).toContain('3 SHD_001 [SHD] 001');
     });
 
     it('throws error for invalid deck parameter', () => {
@@ -228,7 +279,7 @@ describe('tcgplayerExport', () => {
   });
 
   describe('exportShoppingListToTCGPlayer', () => {
-    it('formats gap cards from ShoppingList into TCGplayer lines', () => {
+    it('formats gap cards from ShoppingList into TCGplayer lines with card numbers', () => {
       const gapCards = [
         {
           cardId: 'SOR_010',
@@ -246,8 +297,8 @@ describe('tcgplayerExport', () => {
       const lines = text.split('\n');
 
       expect(lines).toEqual([
-        '1 Darth Vader - Dark Lord of the Sith [SOR]',
-        '3 Consular Security Force [SOR]',
+        '1 Darth Vader - Dark Lord of the Sith [SOR] 010',
+        '3 Consular Security Force [SOR] 050',
       ]);
     });
 
@@ -270,8 +321,8 @@ describe('tcgplayerExport', () => {
       });
       const lines = text.split('\n');
 
-      expect(lines[0]).toBe('1 Darth Vader - Dark Lord of the Sith [SOR] (Foil)');
-      expect(lines[1]).toBe('2 Consular Security Force [SOR]');
+      expect(lines[0]).toBe('1 Darth Vader - Dark Lord of the Sith [SOR] 010 (Foil)');
+      expect(lines[1]).toBe('2 Consular Security Force [SOR] 050');
     });
 
     it('returns empty string for empty or non-array gap cards', () => {
@@ -282,7 +333,7 @@ describe('tcgplayerExport', () => {
   });
 
   describe('exportListToTCGPlayer', () => {
-    it('formats wants or trade list lines into TCGplayer format', () => {
+    it('formats wants or trade list lines into TCGplayer format with card numbers', () => {
       const lines = [
         {
           set: 'SOR',
@@ -313,9 +364,9 @@ describe('tcgplayerExport', () => {
       const outputLines = text.split('\n');
 
       expect(outputLines).toEqual([
-        '2 Darth Vader - Dark Lord of the Sith [SOR]',
-        '1 Luke Skywalker - Faithful Friend [SOR] (Foil)',
-        '3 Consular Security Force [SOR]',
+        '2 Darth Vader - Dark Lord of the Sith [SOR] 010',
+        '1 Luke Skywalker - Faithful Friend [SOR] 005 (Foil)',
+        '3 Consular Security Force [SOR] 050',
       ]);
     });
 

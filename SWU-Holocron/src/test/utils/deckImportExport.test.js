@@ -197,11 +197,11 @@ describe('deckImportExport', () => {
       const text = exportDeckToTCGPlayer(sampleDeck, sampleCardDatabase);
       const lines = text.split('\n');
 
-      expect(lines[0]).toBe('1 Hera Syndulla [SOR]');
-      expect(lines[1]).toBe('1 Chopper Base [SOR]');
-      expect(lines).toContain('3 Consular Security Force [SOR]');
-      expect(lines).toContain('2 R2-D2 [JTL]');
-      expect(lines).toContain('1 The Force Is With Me [SOR]');
+      expect(lines[0]).toBe('1 Hera Syndulla [SOR] 008');
+      expect(lines[1]).toBe('1 Chopper Base [SOR] 021');
+      expect(lines).toContain('3 Consular Security Force [SOR] 050');
+      expect(lines).toContain('2 R2-D2 [JTL] 045');
+      expect(lines).toContain('1 The Force Is With Me [SOR] 200');
     });
   });
 

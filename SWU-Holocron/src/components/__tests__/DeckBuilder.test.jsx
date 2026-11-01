@@ -240,9 +240,9 @@ describe('DeckBuilder tags', () => {
 
     expect(writeTextMock).toHaveBeenCalled();
     const copiedText = writeTextMock.mock.calls[0][0];
-    expect(copiedText).toContain('SOR_008 [SOR]');
-    expect(copiedText).toContain('SOR_021 [SOR]');
-    expect(copiedText).toContain('3 SOR_050 [SOR]');
+    expect(copiedText).toContain('SOR_008 [SOR] 008');
+    expect(copiedText).toContain('SOR_021 [SOR] 021');
+    expect(copiedText).toContain('3 SOR_050 [SOR] 050');
     expect(await screen.findByText('Copied!')).toBeInTheDocument();
   });
 });

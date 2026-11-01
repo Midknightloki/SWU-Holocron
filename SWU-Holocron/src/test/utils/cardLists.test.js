@@ -127,8 +127,8 @@ describe('text and CSV', () => {
   it('TCGplayer format outputs valid lines directly importable into TCGplayer', () => {
     const tcgText = toListTCGPlayer(lines);
     expect(tcgText.split('\n')).toEqual([
-      '1 Luke [SOR]',
-      '2 Darth Vader - Dark Lord of the Sith [SOR]',
+      '1 Luke [SOR] 005',
+      '2 Darth Vader - Dark Lord of the Sith [SOR] 010',
     ]);
   });
 });
