@@ -16,6 +16,7 @@ import ShoppingList from './ShoppingList';
 import {
   exportToForcetableJSON,
   exportToSWUDBText,
+  exportDeckToTCGPlayer,
   importFromForcetableJSON,
   importFromSWUDBText,
   importFromSWUComText,
@@ -693,8 +694,10 @@ export default function DeckBuilder({ deck, collectionData, onClose, onSaved, on
     let text;
     if (format === 'forcetable') {
       text = exportToForcetableJSON(currentDeckSnapshot, user?.displayName || '');
+    } else if (format === 'tcgplayer') {
+      text = exportDeckToTCGPlayer(currentDeckSnapshot, cardDataMap);
     } else {
-      text = exportToSWUDBText(currentDeckSnapshot, allCards);
+      text = exportToSWUDBText(currentDeckSnapshot, cardDataMap);
     }
     try {
       await navigator.clipboard.writeText(text);
@@ -703,7 +706,7 @@ export default function DeckBuilder({ deck, collectionData, onClose, onSaved, on
     } catch {
       // Fallback: show in textarea
     }
-  }, [currentDeckSnapshot, user, allCards]);
+  }, [currentDeckSnapshot, user, cardDataMap]);
 
   const handleImport = useCallback((format) => {
     setImportFeedback(null);
@@ -1101,9 +1104,17 @@ export default function DeckBuilder({ deck, collectionData, onClose, onSaved, on
             {copyFeedback === 'swudb' ? <CheckCircle size={14} /> : <Copy size={14} />}
             {copyFeedback === 'swudb' ? 'Copied!' : 'Copy as SWUDB Text'}
           </button>
+          <button
+            onClick={() => handleExportCopy('tcgplayer')}
+            className="flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors"
+            style={{ minHeight: '44px' }}
+          >
+            {copyFeedback === 'tcgplayer' ? <CheckCircle size={14} /> : <Copy size={14} />}
+            {copyFeedback === 'tcgplayer' ? 'Copied!' : 'Copy for TCGplayer'}
+          </button>
         </div>
         <p className="text-xs text-gray-500 mt-2">
-          Paste Forcetable JSON into Forcetable to import. SWUDB text works with SWUDB and most other builders.
+          Paste Forcetable JSON into Forcetable. SWUDB text works with SWUDB. TCGplayer list pastes directly into TCGplayer App (Import List) or Mass Entry.
         </p>
       </div>
 

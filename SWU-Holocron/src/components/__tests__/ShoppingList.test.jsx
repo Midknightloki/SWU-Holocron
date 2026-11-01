@@ -356,4 +356,24 @@ describe('ShoppingList fallback prices', () => {
     expect(screen.queryByText('foil price')).not.toBeInTheDocument();
     expect(screen.queryByText('standard price')).not.toBeInTheDocument();
   });
+
+  it('should copy gap cards to clipboard for TCGplayer and show feedback', async () => {
+    const user = userEvent.setup();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      writable: true,
+      configurable: true,
+    });
+
+    render(<ShoppingList deck={deck} collectionData={{}} cardDatabase={cardDatabase} />);
+
+    const copyBtn = await screen.findByRole('button', { name: /Copy for TCGplayer/i });
+    expect(copyBtn).toBeInTheDocument();
+
+    await user.click(copyBtn);
+
+    expect(writeTextMock).toHaveBeenCalledWith('1 Director Krennic [SOR]');
+    expect(await screen.findByText('Copied!')).toBeInTheDocument();
+  });
 });

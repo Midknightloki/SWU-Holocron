@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Download, FileText, Link2, Minus, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Download, FileText, Link2, Minus, Plus, Share2, ShoppingCart, Trash2, X } from 'lucide-react';
 import CardPickerModal from './CardPickerModal';
 import CopyTextButton from './CopyTextButton';
 import { ListService } from '../services/ListService';
 import { loadListPrices } from '../services/listLoader';
 import { downloadText } from '../utils/downloadText';
 import {
-  FINISH_LABEL, cardItem, changeFinish, itemKey, listLines, listSummary, mergeItems, toListCsv, toListText, toPublicList,
+  FINISH_LABEL, cardItem, changeFinish, itemKey, listLines, listSummary, mergeItems, toListCsv, toListTCGPlayer, toListText, toPublicList,
 } from '../utils/cardLists';
+import { copyTextToClipboard } from '../utils/tcgplayerExport';
 
 const money = (v) => `$${v.toFixed(2)}`;
 const btn = 'flex items-center gap-1 px-3 py-2 rounded-lg bg-gray-800 text-sm';
@@ -33,6 +34,7 @@ export default function ListView({ uid, list, collectionData, onBack, onDeleted,
   const [confirmStop, setConfirmStop] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [copiedTCGPlayer, setCopiedTCGPlayer] = useState(false);
   const wants = list.kind === 'wants';
 
   // Re-price only when the set of cards changes, not on every quantity tap.
@@ -155,6 +157,14 @@ export default function ListView({ uid, list, collectionData, onBack, onDeleted,
     const date = new Date().toISOString().slice(0, 10);
     downloadText(toListCsv(current, lines, { showPrices }), `${slug(savedName)}-${date}.csv`);
   };
+  const copyTCGPlayer = async () => {
+    const text = toListTCGPlayer(lines);
+    const success = await copyTextToClipboard(text);
+    if (success) {
+      setCopiedTCGPlayer(true);
+      setTimeout(() => setCopiedTCGPlayer(false), 2000);
+    }
+  };
   const del = async () => {
     if (!confirmDelete) { setConfirmDelete(true); return; }
     // Never save into a list that is being deleted.
@@ -222,6 +232,10 @@ export default function ListView({ uid, list, collectionData, onBack, onDeleted,
         </button>
         {wants && <button type="button" onClick={() => setPicking(true)} className={btn}><Plus className="w-4 h-4" /> Add card</button>}
         <CopyTextButton text={listText} count={summary.cards} fallbackLabel="List text" disabled={lines.length === 0} />
+        <button type="button" onClick={copyTCGPlayer} disabled={lines.length === 0} className={`${btn} disabled:opacity-40`}>
+          {copiedTCGPlayer ? <CheckCircle className="w-4 h-4 text-green-400" /> : <ShoppingCart className="w-4 h-4" />}
+          {copiedTCGPlayer ? 'Copied for TCGplayer!' : 'Copy for TCGplayer'}
+        </button>
         <button type="button" onClick={exportCsv} disabled={lines.length === 0} className={`${btn} disabled:opacity-40`}><Download className="w-4 h-4" /> Download CSV</button>
         <button type="button" onClick={() => setPrinting(true)} disabled={lines.length === 0} className={`${btn} disabled:opacity-40`}><FileText className="w-4 h-4" /> Save as PDF</button>
       </div>

@@ -5,6 +5,8 @@
  */
 import { getCollectionId, getPlaysetQuantity } from './collectionHelpers';
 
+export { exportListToTCGPlayer as toListTCGPlayer } from './tcgplayerExport';
+
 const cents = (v) => Math.round(v * 100) / 100;
 const BOM = String.fromCharCode(0xfeff);
 

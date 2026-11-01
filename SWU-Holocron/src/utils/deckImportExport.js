@@ -3,9 +3,12 @@
  * Pure functions for converting deck data between formats:
  * - Forcetable JSON (primary format)
  * - SWU-DB Plain Text (community standard)
+ * - TCGplayer App / Mass Entry format
  * - Clipboard export helper
  * @unit @critical
  */
+
+export { exportDeckToTCGPlayer } from './tcgplayerExport';
 
 /**
  * Export deck to Forcetable JSON format
@@ -107,6 +110,7 @@ export const importFromForcetableJSON = (jsonString) => {
 
   const deck = {
     name,
+    author,
     description: '',
     leaderId: leaderId || '',
     baseId: baseId || '',

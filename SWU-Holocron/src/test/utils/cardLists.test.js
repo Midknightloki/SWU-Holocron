@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   itemKey, cardItem, itemsFromSurplus, itemsFromGaps, itemsFromDeckGaps, mergeItems, changeFinish,
-  priceRequests, listLines, listSummary, toListText, toListCsv, toPublicList, publicLines,
+  priceRequests, listLines, listSummary, toListText, toListCsv, toListTCGPlayer, toPublicList, publicLines,
 } from '../../utils/cardLists';
 
 const card = (o) => ({ Set: 'SOR', Number: '010', Name: 'Darth Vader', Subtitle: 'Dark Lord of the Sith', Type: 'Leader', ...o });
@@ -123,6 +123,13 @@ describe('text and CSV', () => {
     const bare = toListCsv({ kind: 'wants', name: 'Gaps' }, lines, { showPrices: false });
     expect(bare).not.toContain('Unit price');
     expect(bare).not.toContain('Total value');
+  });
+  it('TCGplayer format outputs valid lines directly importable into TCGplayer', () => {
+    const tcgText = toListTCGPlayer(lines);
+    expect(tcgText.split('\n')).toEqual([
+      '1 Luke [SOR]',
+      '2 Darth Vader - Dark Lord of the Sith [SOR]',
+    ]);
   });
 });
 

@@ -282,4 +282,28 @@ describe('ListView', () => {
     await waitFor(() => expect(service.updatePublic).toHaveBeenCalled());
     expect(service.updatePublic.mock.calls.at(-1)[2].value).toBe(3);
   });
+
+  it('copies list to clipboard in TCGplayer format and shows feedback', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      writable: true,
+      configurable: true,
+    });
+
+    renderView();
+
+    const tcgBtn = screen.getByRole('button', { name: /Copy for TCGplayer/i });
+    expect(tcgBtn).toBeInTheDocument();
+
+    fireEvent.click(tcgBtn);
+
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalled();
+    });
+    const copiedText = writeTextMock.mock.calls[0][0];
+    expect(copiedText).toContain('Vader [SOR]');
+    expect(copiedText).toContain('Luke [SOR]');
+    expect(screen.getByRole('button', { name: /Copied for TCGplayer!/i })).toBeInTheDocument();
+  });
 });

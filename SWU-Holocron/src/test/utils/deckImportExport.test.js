@@ -8,6 +8,7 @@ import {
   exportToForcetableJSON,
   importFromForcetableJSON,
   exportToSWUDBText,
+  exportDeckToTCGPlayer,
   importFromSWUDBText,
   copyToClipboard,
   validateDeckImport,
@@ -188,6 +189,19 @@ describe('deckImportExport', () => {
 
       expect(lines[0]).toContain('Leader:');
       expect(lines[1]).toContain('Base:');
+    });
+  });
+
+  describe('exportDeckToTCGPlayer', () => {
+    it('should export deck in direct TCGplayer import syntax', () => {
+      const text = exportDeckToTCGPlayer(sampleDeck, sampleCardDatabase);
+      const lines = text.split('\n');
+
+      expect(lines[0]).toBe('1 Hera Syndulla [SOR]');
+      expect(lines[1]).toBe('1 Chopper Base [SOR]');
+      expect(lines).toContain('3 Consular Security Force [SOR]');
+      expect(lines).toContain('2 R2-D2 [JTL]');
+      expect(lines).toContain('1 The Force Is With Me [SOR]');
     });
   });
 

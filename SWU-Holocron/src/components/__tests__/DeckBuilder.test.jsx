@@ -208,4 +208,41 @@ describe('DeckBuilder tags', () => {
     expect(screen.queryAllByText('Aggro')).toHaveLength(1);
     expect(input.value).toBe('Aggro');
   });
+
+  it('should copy deck to clipboard in TCGplayer format and show feedback', async () => {
+    const user = userEvent.setup();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      writable: true,
+      configurable: true,
+    });
+
+    const sampleDeck = {
+      id: 'deck-123',
+      name: 'Test Deck',
+      leaderId: 'SOR_008',
+      baseId: 'SOR_021',
+      cards: { SOR_050: 3 },
+      sideboard: {},
+      format: 'Premier',
+    };
+
+    render(<DeckBuilder {...defaultProps} deck={sampleDeck} />);
+
+    const importExportTab = await screen.findByRole('button', { name: /Import\/Export/i });
+    await user.click(importExportTab);
+
+    const tcgBtn = await screen.findByRole('button', { name: /Copy for TCGplayer/i });
+    expect(tcgBtn).toBeInTheDocument();
+
+    await user.click(tcgBtn);
+
+    expect(writeTextMock).toHaveBeenCalled();
+    const copiedText = writeTextMock.mock.calls[0][0];
+    expect(copiedText).toContain('SOR_008 [SOR]');
+    expect(copiedText).toContain('SOR_021 [SOR]');
+    expect(copiedText).toContain('3 SOR_050 [SOR]');
+    expect(await screen.findByText('Copied!')).toBeInTheDocument();
+  });
 });

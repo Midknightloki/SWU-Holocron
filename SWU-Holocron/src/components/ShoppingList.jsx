@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  ShoppingCart, ExternalLink, DollarSign, Loader2, Plus, Minus, Sparkles, ListPlus
+  ShoppingCart, ExternalLink, DollarSign, Loader2, Plus, Minus, Sparkles, ListPlus, Copy, CheckCircle
 } from 'lucide-react';
 import { PricingService } from '../services/PricingService';
 import SaveListDialog from './SaveListDialog';
 import { itemsFromDeckGaps } from '../utils/cardLists';
 import { getCollectionId } from '../utils/collectionHelpers';
+import { exportShoppingListToTCGPlayer, copyTextToClipboard } from '../utils/tcgplayerExport';
 
 /**
  * ShoppingList — Panel component showing cards needed to complete a deck
@@ -28,6 +29,7 @@ export default function ShoppingList({ deck, collectionData, cardDatabase, onUpd
   // cardId -> true when that row's controls are pointed at the foil printing.
   const [foilRows, setFoilRows] = useState({});
   const [savingList, setSavingList] = useState(false);
+  const [copiedTCGPlayer, setCopiedTCGPlayer] = useState(false);
 
   // Pricing is optional and needs no configuration: prices arrive with the
   // weekly card sync and are read from Firestore. What varies is whether the
@@ -129,6 +131,15 @@ export default function ShoppingList({ deck, collectionData, cardDatabase, onUpd
     setFoilRows(prev => ({ ...prev, [cardId]: !prev[cardId] }));
   }, []);
 
+  const handleCopyTCGPlayer = useCallback(async () => {
+    const text = exportShoppingListToTCGPlayer(gapCards, { foilRows });
+    const success = await copyTextToClipboard(text);
+    if (success) {
+      setCopiedTCGPlayer(true);
+      setTimeout(() => setCopiedTCGPlayer(false), 2000);
+    }
+  }, [gapCards, foilRows]);
+
   // Empty state: deck complete
   if (gapCards.length === 0 && !loading) {
     return (
@@ -151,6 +162,18 @@ export default function ShoppingList({ deck, collectionData, cardDatabase, onUpd
         <ShoppingCart size={18} className="text-amber-400" />
         <h3 className="font-semibold text-zinc-100">Shopping List</h3>
         <span className="ml-auto text-sm text-zinc-400">{gapCards.length} cards needed</span>
+        {gapCards.length > 0 && (
+          <button
+            type="button"
+            onClick={handleCopyTCGPlayer}
+            aria-label="Copy for TCGplayer"
+            title="Copy list formatted for TCGplayer App Import or Mass Entry"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700/60 hover:bg-emerald-600 border border-emerald-500/40 text-xs font-medium text-emerald-100 transition-colors"
+          >
+            {copiedTCGPlayer ? <CheckCircle size={13} className="text-emerald-300" /> : <Copy size={13} />}
+            {copiedTCGPlayer ? 'Copied!' : 'Copy for TCGplayer'}
+          </button>
+        )}
         {uid && gapCards.length > 0 && (
           <button type="button" onClick={() => setSavingList(true)}
             className="flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 hover:border-zinc-500">
