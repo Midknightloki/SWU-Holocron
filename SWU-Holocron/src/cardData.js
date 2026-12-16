@@ -26,6 +26,7 @@ export const SETS = [
   { code: 'ASH', name: 'Ashes of the Empire' },
   { code: 'HMW', name: 'Homeworlds' },
   { code: 'IC27', name: 'Icons 2027' },
+  { code: 'G26', name: '2026 Gift Box' },
   // Legacy buckets: not real API sets, but existing collection documents are
   // keyed with them (PROMO_001_std), so they must keep resolving.
   { code: 'PROMO', name: 'Promotional Cards' },

@@ -140,4 +140,18 @@ describe('cardCache', () => {
       expect(await noIdb.set('SOR', SOR)).toBe(false);
     });
   });
+
+  describe('sync-timestamp invalidation (minSavedAt)', () => {
+    it('invalidates a cached set saved before minSavedAt and serves one saved after', async () => {
+      await cache.set('IC27', [{ Set: 'IC27', Number: '001', Name: 'Preview Vader' }]);
+      const futureSync = Date.now() + 5000;
+
+      // Stale snapshot (saved before lastFullSync) is treated as a cache miss
+      expect(await cache.get('IC27', null, { minSavedAt: futureSync })).toBeNull();
+      // Offline / unknown lastSync (minSavedAt = 0) still serves the cached snapshot
+      expect(await cache.get('IC27', null, { minSavedAt: 0 })).toHaveLength(1);
+      // Snapshot saved at or after minSavedAt is served
+      expect(await cache.get('IC27', null, { minSavedAt: Date.now() - 5000 })).toHaveLength(1);
+    });
+  });
 });

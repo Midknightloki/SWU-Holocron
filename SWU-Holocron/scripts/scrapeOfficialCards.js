@@ -1,82 +1,85 @@
 /**
- * Official Site Card Scraper (headless browser version)
+ * Official Site Card Scraper (Payload REST API version)
  *
- * This script uses Playwright to load the official starwarsunlimited.com card
- * list, capture the client-side card API responses, and persist promo cards to
- * Firestore. It keeps the SWU-DB data untouched by writing into `official-data`
- * documents per set.
+ * Fetches every expansion and card printing directly from the official
+ * `back.starwarsunlimited.com/api/card-database` JSON endpoints (which replaced
+ * `admin.starwarsunlimited.com` in late 2026 — no headless browser needed),
+ * persists `official-data` documents per set, and registers any official-only
+ * expansions (such as `G26` — 2026 Gift Box) into `cardDatabase/sets` so the
+ * reconciliation step can publish them even before swu-db adds them.
  */
 
 import { initFirestore } from './firebaseAdmin.js';
-import { buildCardListUrl, MAX_PAGE_SIZE } from '../src/officialCardApi.js';
+import {
+  buildCardListUrl,
+  buildFiltersUrl,
+  extractPayloadPrintingsPage,
+  mapPayloadPrintingToCard,
+  normalizeOfficialSetCode,
+} from '../src/officialCardApi.js';
+import { mergeOfficialSetsIntoRegistry } from '../src/setCatalog.js';
 import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 const OFFICIAL_BASE_URL = 'https://starwarsunlimited.com';
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36';
+const USER_AGENT =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-// Can be used in Node.js (with service account) or browser (with auth)
 const isNode = typeof process !== 'undefined' && process.versions?.node;
 
-let db;
-
-if (isNode) {
-  db = await initFirestore();
-} else {
-  const { db: firestoreDb } = await import('../src/firebase.js');
-  db = firestoreDb;
+let cachedDb = null;
+async function getDb() {
+  if (cachedDb) return cachedDb;
+  if (isNode) {
+    cachedDb = await initFirestore();
+  } else {
+    const { db: firestoreDb } = await import('../src/firebase.js');
+    cachedDb = firestoreDb;
+  }
+  return cachedDb;
 }
 
-// Import APP_ID from firebase.js to ensure consistency
-const { APP_ID: FIREBASE_APP_ID } = await import('../src/firebase.js');
-const APP_ID = FIREBASE_APP_ID;
+async function getAppId() {
+  const { APP_ID } = await import('../src/firebase.js');
+  return APP_ID;
+}
 
+/**
+ * Map either a new Payload CMS printing document (`{ card, set, cardNumber }`)
+ * or a legacy Strapi record (`{ attributes }`) into SWU-Holocron's card shape.
+ */
 function mapOfficialCardToInternal(officialCard) {
-  const src = officialCard.attributes || officialCard;
+  if (officialCard && typeof officialCard === 'object' && officialCard.card && officialCard.set) {
+    return mapPayloadPrintingToCard(officialCard);
+  }
 
+  const src = officialCard?.attributes || officialCard || {};
   const expansion = src.expansion?.data?.attributes || {};
   const rarity = src.rarity?.data?.attributes || {};
   const type = src.type?.data?.attributes || {};
   const type2 = src.type2?.data?.attributes || {};
 
-  // Emit a relation only when the source actually carries it. An absent
-  // relation is not an authoritative "empty" -- see the note on the return
-  // object below.
   const relation = (key, mapFn) => {
     if (Array.isArray(src[key]?.data)) return src[key].data.map(mapFn).filter(Boolean);
     if (Array.isArray(src[key])) return src[key];
     return undefined;
   };
 
-  const aspects = relation('aspects', (a) => a.attributes?.englishName || a.attributes?.name)
-    ?? (Array.isArray(src.affinities) ? src.affinities : undefined);
+  const aspects =
+    relation('aspects', (a) => a.attributes?.englishName || a.attributes?.name) ??
+    (Array.isArray(src.affinities) ? src.affinities : undefined);
   const traits = relation('traits', (t) => t.attributes?.name);
   const keywords = relation('keywords', (k) => k.attributes?.name);
-  const arenas = relation('arenas', (a) => a.attributes?.name)
-    ?? (src.arena !== undefined ? src.arena : undefined);
+  const arenas =
+    relation('arenas', (a) => a.attributes?.name) ??
+    (src.arena !== undefined ? src.arena : undefined);
 
-  const setCode = expansion.code || src.expansionCode || src.set || src.setCode || 'UNKNOWN';
+  const rawCode = expansion.code || src.expansionCode || src.set || src.setCode || 'UNKNOWN';
+  const setCode = normalizeOfficialSetCode(rawCode) || 'UNKNOWN';
   const setName = expansion.name || src.expansionName || src.setName || src.set || 'Unknown Set';
-  const cardId = src.cardId || src.id || src.cardUid || officialCard.id;
+  const cardId = src.cardId || src.id || src.cardUid || officialCard?.id;
   const frontArt = src.artFront?.data?.attributes?.url || src.frontArt || src.imageUrl || null;
   const backArt = src.artBack?.data?.attributes?.url || src.backArt || null;
 
-  // Fields are emitted ONLY when the official source provides them.
-  //
-  // This previously used `?? false`, `?? null` and `?? ''`, which fabricated a
-  // value whenever the official payload lacked the field. Reconciliation treats
-  // the official site as authoritative, so those inventions overwrote correct
-  // swu-db data: 667 real values were destroyed on every run, including
-  // DoubleSided on all 162 leaders (the official API has no doubleSided field
-  // at all), plus Power, HP and Subtitle on ~370 more cards.
-  //
-  // Official wins for fields it HAS. Omitted keys are skipped by reconcile,
-  // leaving swu-db's value intact. DoubleSided is deliberately not emitted:
-  // the official source has no equivalent, and it is a presentation attribute
-  // that does not affect play.
   const card = {
     Set: setCode,
     SetName: setName,
@@ -85,7 +88,7 @@ function mapOfficialCardToInternal(officialCard) {
     BackArt: backArt,
     OfficialUrl: src.url || (cardId ? `${OFFICIAL_BASE_URL}/cards?cid=${cardId}` : null),
     _scrapedFrom: 'official',
-    _scrapedAt: Date.now()
+    _scrapedAt: Date.now(),
   };
 
   const setIfPresent = (key, value) => {
@@ -107,7 +110,7 @@ function mapOfficialCardToInternal(officialCard) {
   if (aspects !== undefined) card.Aspects = aspects;
   if (traits !== undefined) card.Traits = traits;
   if (keywords !== undefined) card.Keywords = keywords;
-  if (arenas !== undefined) card.Arena = arenas;
+  if (arenas !== undefined) card.Arenas = Array.isArray(arenas) ? arenas : [arenas];
 
   return card;
 }
@@ -115,236 +118,214 @@ function mapOfficialCardToInternal(officialCard) {
 function cleanUndefined(card) {
   const cleaned = {};
   for (const [key, value] of Object.entries(card)) {
-    cleaned[key] = value === undefined ? null : value;
+    if (value !== undefined) cleaned[key] = value;
   }
   return cleaned;
 }
 
-function containsCards(payload) {
-  if (!payload || typeof payload !== 'object') return false;
-  if (Array.isArray(payload)) return payload.every(item => typeof item === 'object');
-  if (Array.isArray(payload.cards)) return true;
-  if (Array.isArray(payload.data?.cards)) return true;
-  if (Array.isArray(payload.data)) return payload.data.every(item => typeof item === 'object');
-  if (Array.isArray(payload.results)) return true;
-  return false;
-}
-
-function extractCardsFromPayload(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload.cards)) return payload.cards;
-  if (Array.isArray(payload.data?.cards)) return payload.data.cards;
-  if (Array.isArray(payload.data)) return payload.data;
-  if (Array.isArray(payload.results)) return payload.results;
-  return [];
-}
-
-function collectCardsFromPayloads(payloads) {
-  const seen = new Set();
-  const cards = [];
-
-  for (const payload of payloads) {
-    const extracted = extractCardsFromPayload(payload.json);
-    for (const card of extracted) {
-      const setCode = card.expansionCode || card.set || card.setCode || 'UNK';
-      const identifier = card.id || card.number || card.cardNumber || card.title || card.name || 'unknown';
-      const key = `${setCode}-${identifier}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      cards.push(card);
-    }
-  }
-
-  return cards;
-}
-
 function filterPromoCards(cards) {
-  const promoSets = ['PROMO', 'P25', 'J25', 'J24', 'C25', 'C24', 'G25', 'GG', 'IBH'];
-
-  return cards.filter(card => {
+  const promoSets = ['PROMO', 'P26', 'P25', 'J25', 'J24', 'C26', 'C25', 'C24', 'G26', 'G25', 'GG', 'CST', 'MV26', 'IBH'];
+  return cards.filter((card) => {
     const set = card.Set || card.expansionCode || card.set || card.setCode;
     return promoSets.includes(set);
   });
 }
 
-async function autoScroll(page) {
-  await page.evaluate(async () => {
-    await new Promise(resolve => {
-      let lastHeight = document.body.scrollHeight;
-      const interval = setInterval(() => {
-        window.scrollBy(0, 1200);
-        if (document.body.scrollHeight === lastHeight) {
-          clearInterval(interval);
-          resolve();
-        }
-        lastHeight = document.body.scrollHeight;
-      }, 200);
-    });
-  });
-}
+const SCRAPE_PAGE_SIZE = 50;
+const REQUEST_DELAY_MS = 150;
 
-async function fetchCardPages(page, baseUrl, pageSize = MAX_PAGE_SIZE, maxPages = 30) {
-  // baseUrl may be null: buildCardListUrl falls back to the known endpoint, so
-  // a failed capture no longer means zero official cards.
-  const payloads = [];
-  let totalCardsFromMeta = null;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  for (let pageNum = 1; pageNum <= maxPages; pageNum += 1) {
-    const url = buildCardListUrl(baseUrl, { page: pageNum, pageSize });
-
-    const { status, json } = await page.evaluate(async (targetUrl) => {
-      try {
-        const res = await fetch(targetUrl, {
-          headers: {
-            Accept: 'application/json',
-            'Accept-Language': 'en-US,en;q=0.9'
-          }
-        });
-        const statusCode = res.status;
-        let body = null;
-        try {
-          body = await res.json();
-        } catch (err) {
-          body = null;
-        }
-        return { status: statusCode, json: body };
-      } catch (error) {
-        return { status: 0, json: null };
+async function fetchJsonWithRetry(url, { retries = 5, timeoutMs = 45000 } = {}) {
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'User-Agent': USER_AGENT,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} from ${url}`);
       }
-    }, url);
-
-    if (status !== 200 || !json) {
-      console.log(`  ↳ stop paging: HTTP ${status} at page ${pageNum} (${url})`);
-      break;
-    }
-
-    if (!containsCards(json)) {
-      console.log(`  ↳ stop paging: no cards payload at page ${pageNum}`);
-      break;
-    }
-
-    const cards = extractCardsFromPayload(json);
-    const count = cards.length;
-    if (count === 0) {
-      console.log(`  ↳ stop paging: empty page ${pageNum}`);
-      break;
-    }
-
-    payloads.push({ url, json });
-    console.log(`  ↳ API page ${pageNum}: ${count} cards`);
-
-    // Capture total from meta if present
-    if (json?.meta?.pagination?.total && totalCardsFromMeta == null) {
-      totalCardsFromMeta = json.meta.pagination.total;
-    }
-
-    if (count < pageSize) {
-      console.log(`  ↳ stop paging: last page ${pageNum}`);
-      break;
+      return await res.json();
+    } catch (error) {
+      if (attempt === retries) throw error;
+      const delay = Math.min(1000 * Math.pow(2, attempt - 1), 10000);
+      console.warn(`    ↻ Retry ${attempt}/${retries - 1} in ${delay}ms (${error.message})`);
+      await sleep(delay);
+    } finally {
+      clearTimeout(timer);
     }
   }
-
-  if (totalCardsFromMeta != null) {
-    console.log(`  ↳ API reported total cards: ${totalCardsFromMeta}`);
-  }
-
-  return payloads;
 }
 
-async function scrapeWithBrowser(searchFilter = '') {
-  let chromium;
-  try {
-    ({ chromium } = await import('playwright'));
-  } catch (error) {
-    throw new Error('playwright is required. Install with: npm install --save-dev playwright');
+/**
+ * Fetch all official expansions and their printings via Payload's REST API.
+ *
+ * Iterating per set keeps pagination shallow (at most ~12 pages for the largest
+ * base set) and gives us authoritative per-set metadata (`code`, `name`,
+ * `releaseDate` / `createdAt`, `cardCount`) for official-only sets like `G26`.
+ */
+async function fetchAllOfficialPrintings({ setCodeFilter = '' } = {}) {
+  const filtersUrl = buildFiltersUrl();
+  console.log(`Fetching official filter catalog: ${filtersUrl}`);
+  const filters = await fetchJsonWithRetry(filtersUrl);
+  const filterSets = Array.isArray(filters?.sets) ? filters.sets : [];
+
+  if (filterSets.length === 0) {
+    throw new Error('Official card-database filters returned zero sets');
   }
 
-  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
-  const context = await browser.newContext({
-    userAgent: USER_AGENT,
-    viewport: { width: 1366, height: 768 }
-  });
-  const page = await context.newPage();
+  console.log(`Discovered ${filterSets.length} official expansions`);
 
-  const payloads = [];
-  const seenUrls = new Set();
-  let cardListBaseUrl = null;
+  const targetCode = setCodeFilter ? normalizeOfficialSetCode(setCodeFilter) : '';
+  const allDocs = [];
+  const discoveredSets = [];
+  const failedSets = [];
 
-  page.on('response', async (response) => {
-    const url = response.url();
-    const contentType = response.headers()['content-type'] || '';
-    if (!contentType.includes('application/json')) return;
-    if (seenUrls.has(url)) return;
-    seenUrls.add(url);
+  for (const filterSet of filterSets) {
+    const setId = filterSet?.id || filterSet?.value;
+    if (!setId) continue;
 
     try {
-      const json = await response.json();
-      if (!cardListBaseUrl && url.includes('/api/card-list') && !url.includes('/api/card-list/meta')) {
-        cardListBaseUrl = url;
+      const firstPageUrl = buildCardListUrl(null, {
+        page: 1,
+        pageSize: SCRAPE_PAGE_SIZE,
+        setId,
+        printingType: 'all',
+      });
+      const firstPayload = await fetchJsonWithRetry(firstPageUrl);
+      await sleep(REQUEST_DELAY_MS);
+
+      const firstPage = extractPayloadPrintingsPage(firstPayload);
+      if (firstPage.docs.length === 0) continue;
+
+      const sampleSet = firstPage.docs[0]?.set || {};
+      const canonicalCode = normalizeOfficialSetCode(sampleSet.code);
+
+      // Short-circuit before paging the rest of a set when --filter=<CODE> is used.
+      if (targetCode && canonicalCode !== targetCode) continue;
+
+      const setDocs = [...firstPage.docs];
+      let hasMore = firstPage.hasNextPage;
+      let page = 2;
+      const maxPages = 50;
+
+      while (hasMore && page <= maxPages) {
+        const pageUrl = buildCardListUrl(null, {
+          page,
+          pageSize: SCRAPE_PAGE_SIZE,
+          setId,
+          printingType: 'all',
+        });
+        const payload = await fetchJsonWithRetry(pageUrl);
+        await sleep(REQUEST_DELAY_MS);
+        const { docs, hasNextPage } = extractPayloadPrintingsPage(payload);
+        if (docs.length === 0) break;
+        setDocs.push(...docs);
+        hasMore = hasNextPage;
+        page += 1;
       }
-      if (containsCards(json)) {
-        payloads.push({ url, json });
-        const count = extractCardsFromPayload(json).length;
-        if (count > 0) {
-          console.log(`  ↳ captured ${count} cards from ${url}`);
-        }
+
+      const releaseIso = sampleSet.releaseDate
+        ? String(sampleSet.releaseDate).slice(0, 10)
+        : (sampleSet.createdAt ? String(sampleSet.createdAt).slice(0, 10) : null);
+
+      discoveredSets.push({
+        code: canonicalCode,
+        rawCode: sampleSet.code || canonicalCode,
+        name: sampleSet.name || filterSet.label || canonicalCode,
+        releaseDate: releaseIso,
+        cardCount: setDocs.length,
+      });
+
+      console.log(
+        `  ✓ [${canonicalCode}] ${sampleSet.name || filterSet.label}: ${setDocs.length} printing(s)`
+      );
+
+      // Sort so default / standard printings come before alternate variants if two
+      // printings ever share a card number within the same set.
+      setDocs.sort((a, b) => {
+        if (Boolean(a?.isDefault) !== Boolean(b?.isDefault)) return a?.isDefault ? -1 : 1;
+        const aStd = a?.variantType?.slug === 'standard' ? 0 : 1;
+        const bStd = b?.variantType?.slug === 'standard' ? 0 : 1;
+        if (aStd !== bStd) return aStd - bStd;
+        return (Number(a?.cardNumber) || 0) - (Number(b?.cardNumber) || 0);
+      });
+
+      const seenInSet = new Set();
+      for (const doc of setDocs) {
+        const numKey = `${canonicalCode}_${doc?.cardNumber ?? doc?.id}`;
+        if (seenInSet.has(numKey)) continue;
+        seenInSet.add(numKey);
+        allDocs.push(doc);
       }
+
+      if (targetCode && canonicalCode === targetCode) break;
     } catch (error) {
-      // Ignore parse errors
+      const label = filterSet?.label || setId;
+      console.warn(`  ⚠️  Failed to fetch official expansion "${label}": ${error.message}`);
+      failedSets.push({ label, error: error.message });
     }
-  });
-
-  const targetUrl = `${OFFICIAL_BASE_URL}/cards${searchFilter ? '?' + searchFilter : ''}`;
-  console.log(`Launching headless browser: ${targetUrl}`);
-
-  await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.waitForLoadState('networkidle');
-
-  await autoScroll(page);
-
-  let loadMoreClicks = 0;
-  while (await page.$('button:has-text("Load more")')) {
-    await page.click('button:has-text("Load more")');
-    loadMoreClicks += 1;
-    await page.waitForTimeout(1200);
-    await autoScroll(page);
   }
 
-  await page.waitForTimeout(1500);
-
-  const clientMeta = await page.evaluate(() => {
-    const data = window.__NEXT_DATA__?.props?.pageProps || {};
-    return {
-      expansions: data.expansions || data.filters?.expansions || [],
-      aspects: data.aspects || [],
-      traits: data.traits || [],
-      keywords: data.keywords || [],
-      rarities: data.rarities || []
-    };
-  });
-
-  const apiPayloads = await fetchCardPages(page, cardListBaseUrl, MAX_PAGE_SIZE, 30);
-  await browser.close();
-  const allPayloads = [...payloads, ...apiPayloads];
-  const cards = collectCardsFromPayloads(allPayloads);
+  if (discoveredSets.length === 0 && failedSets.length > 0) {
+    throw new Error(`All official expansion fetches failed (${failedSets[0].error})`);
+  }
 
   return {
-    cards,
-    expansions: clientMeta.expansions || [],
+    docs: allDocs,
+    discoveredSets,
     metadata: {
       scrapedAt: Date.now(),
-      source: 'starwarsunlimited.com',
-      loadMoreClicks,
-      payloadsCaptured: allPayloads.length,
-      cardListBaseUrl,
-      clientMeta
-    }
+      source: 'back.starwarsunlimited.com',
+      expansionsCount: discoveredSets.length,
+    },
   };
+}
+
+async function registerOfficialOnlySets(discoveredSets) {
+  if (!Array.isArray(discoveredSets) || discoveredSets.length === 0) return [];
+
+  const db = await getDb();
+  const appId = await getAppId();
+  const registryRef = db
+    .collection('artifacts')
+    .doc(appId)
+    .collection('public')
+    .doc('data')
+    .collection('cardDatabase')
+    .doc('sets');
+
+  const snap = await registryRef.get();
+  const current = snap.exists && Array.isArray(snap.data()?.sets) ? snap.data().sets : [];
+  const { registry, added } = mergeOfficialSetsIntoRegistry(current, discoveredSets);
+
+  if (added.length > 0) {
+    await registryRef.set(
+      {
+        sets: registry,
+        setCount: registry.length,
+        discoveredAt: Date.now(),
+        officialMergedAt: Date.now(),
+      },
+      { merge: true }
+    );
+    console.log(
+      `  ✓ Registered ${added.length} official-only set(s) into set registry: ${added.map((s) => `${s.code} (${s.name})`).join(', ')}`
+    );
+  }
+
+  return added;
 }
 
 async function saveScrapedCards(cards, options = {}) {
   const { promoOnly = false } = options;
-
   const cardsToSave = promoOnly ? filterPromoCards(cards) : cards;
 
   if (cardsToSave.length === 0) {
@@ -357,19 +338,21 @@ async function saveScrapedCards(cards, options = {}) {
   const cardsBySet = {};
   for (const card of cardsToSave) {
     const setCode = card.Set;
-    if (!cardsBySet[setCode]) {
-      cardsBySet[setCode] = [];
-    }
+    if (!cardsBySet[setCode]) cardsBySet[setCode] = [];
     cardsBySet[setCode].push(card);
   }
+
+  const db = await getDb();
+  const appId = await getAppId();
 
   let saved = 0;
   let skipped = 0;
 
   for (const [setCode, setCards] of Object.entries(cardsBySet)) {
     try {
-      const setRef = db.collection('artifacts')
-        .doc(APP_ID)
+      const setRef = db
+        .collection('artifacts')
+        .doc(appId)
         .collection('public')
         .doc('data')
         .collection('cardDatabase')
@@ -382,13 +365,13 @@ async function saveScrapedCards(cards, options = {}) {
         name: setCards[0].SetName,
         totalCards: setCards.length,
         lastSync: Date.now(),
-        syncVersion: '1.1-browser',
+        syncVersion: '2.0-payload-api',
         syncSource: 'starwarsunlimited.com',
-        cards: setCards
+        cards: setCards,
       };
 
       await setRef.set(setData);
-      console.log(`  ✓ Saved ${setCards.length} cards to ${setCode}`);
+      console.log(`  ✓ Saved ${setCards.length} cards to ${setCode}/official-data`);
       saved += setCards.length;
     } catch (error) {
       console.error(`  ✗ Failed to save ${setCode}:`, error.message);
@@ -400,11 +383,7 @@ async function saveScrapedCards(cards, options = {}) {
 }
 
 async function scrapeOfficialCards(options = {}) {
-  const {
-    promoOnly = false,
-    dryRun = false,
-    searchFilter = ''
-  } = options;
+  const { promoOnly = false, dryRun = false, searchFilter = '' } = options;
 
   console.log('='.repeat(60));
   console.log('  SWU Holocron - Official Site Card Scraper');
@@ -416,56 +395,55 @@ async function scrapeOfficialCards(options = {}) {
 
   const startTime = Date.now();
 
-  try {
-    const { cards, expansions, metadata } = await scrapeWithBrowser(searchFilter);
+  const { docs, discoveredSets, metadata } = await fetchAllOfficialPrintings({
+    setCodeFilter: searchFilter,
+  });
 
-    console.log(`\nCaptured ${cards.length} raw cards from ${expansions.length} expansions (via browser)`);
+  console.log(`\nFetched ${docs.length} official printings across ${discoveredSets.length} expansions`);
 
-    const mappedCards = cards
-      .map(mapOfficialCardToInternal)
-      .map(cleanUndefined)
-      .filter(c => c.Name && c.Set);
+  const mappedCards = docs
+    .map(mapOfficialCardToInternal)
+    .map(cleanUndefined)
+    .filter((c) => c.Name && c.Set && c.Number);
 
-    const cardsToProcess = promoOnly ? filterPromoCards(mappedCards) : mappedCards;
+  const cardsToProcess = promoOnly ? filterPromoCards(mappedCards) : mappedCards;
 
-    console.log(`\nCards to process: ${cardsToProcess.length}`);
+  console.log(`Cards to process: ${cardsToProcess.length}`);
 
-    if (promoOnly) {
-      const promoSets = new Set(cardsToProcess.map(c => c.Set));
-      console.log(`Promo sets found: ${Array.from(promoSets).join(', ') || 'None'}`);
+  let result = { saved: 0, skipped: 0 };
+  let addedRegistrySets = [];
+
+  if (!dryRun) {
+    result = await saveScrapedCards(cardsToProcess, { promoOnly });
+    if (!promoOnly && !searchFilter) {
+      addedRegistrySets = await registerOfficialOnlySets(discoveredSets);
     }
-
-    let result = { saved: 0, skipped: 0 };
-    if (!dryRun) {
-      result = await saveScrapedCards(cardsToProcess, { promoOnly });
-    } else {
-      console.log('\n🔍 DRY RUN - No data will be saved');
-      console.log(`Would save ${cardsToProcess.length} cards`);
-    }
-
-    const duration = Date.now() - startTime;
-
-    console.log('\n' + '='.repeat(60));
-    console.log('  Summary');
-    console.log('='.repeat(60));
-    console.log(`  ✓ Scraped (raw): ${cards.length} cards`);
-    console.log(`  ✓ Processed: ${cardsToProcess.length} cards`);
-    console.log(`  ✓ Saved: ${result.saved} cards`);
-    console.log(`  ✗ Skipped: ${result.skipped} cards`);
-    console.log(`  ⏱ Duration: ${(duration / 1000).toFixed(2)}s`);
-    console.log('='.repeat(60));
-
-    return {
-      success: result.skipped === 0,
-      cards: cardsToProcess,
-      metadata,
-      result
-    };
-  } catch (error) {
-    console.error('\n✗ Fatal error:', error);
-    console.error(error.stack);
-    throw error;
+  } else {
+    console.log('\n🔍 DRY RUN - No data written to Firestore');
+    console.log(`Would save ${cardsToProcess.length} cards across ${discoveredSets.length} sets`);
   }
+
+  const duration = Date.now() - startTime;
+
+  console.log('\n' + '='.repeat(60));
+  console.log('  Summary');
+  console.log('='.repeat(60));
+  console.log(`  ✓ Fetched (raw): ${docs.length} printings`);
+  console.log(`  ✓ Processed: ${cardsToProcess.length} cards`);
+  console.log(`  ✓ Saved: ${result.saved} cards`);
+  console.log(`  ✓ Official-only sets registered: ${addedRegistrySets.length}`);
+  console.log(`  ✗ Skipped: ${result.skipped} cards`);
+  console.log(`  ⏱ Duration: ${(duration / 1000).toFixed(2)}s`);
+  console.log('='.repeat(60));
+
+  return {
+    success: result.skipped === 0,
+    cards: cardsToProcess,
+    discoveredSets,
+    addedRegistrySets,
+    metadata,
+    result,
+  };
 }
 
 export { scrapeOfficialCards, mapOfficialCardToInternal, filterPromoCards };
@@ -474,22 +452,20 @@ if (isNode) {
   const scriptPath = fileURLToPath(import.meta.url);
   const execPath = process.argv[1];
 
-  if (scriptPath === execPath || scriptPath.replace(/\\/g, '/') === execPath.replace(/\\/g, '/')) {
+  if (scriptPath === execPath || scriptPath.replace(/\\/g, '/') === execPath?.replace(/\\/g, '/')) {
     const args = process.argv.slice(2);
     const options = {
       promoOnly: args.includes('--promo-only'),
       dryRun: args.includes('--dry-run'),
-      searchFilter: args.find(arg => arg.startsWith('--filter='))?.split('=')[1] || ''
+      searchFilter: args.find((arg) => arg.startsWith('--filter='))?.split('=')[1] || '',
     };
 
     scrapeOfficialCards(options)
-      .then(() => {
-        console.log('\nExiting...');
-        process.exit(0);
+      .then((res) => {
+        process.exit(res.success ? 0 : 1);
       })
-      .catch(error => {
+      .catch((error) => {
         console.error('\n✗ Fatal error:', error);
-        console.error(error.stack);
         process.exit(1);
       });
   }

@@ -65,7 +65,7 @@ export function createCardCache({ indexedDB = globalThis.indexedDB, openTimeoutM
     }
   };
 
-  const read = async (setCode) => {
+  const read = async (setCode, minSavedAt = 0) => {
     const db = await open();
     if (!db) return null;
     try {
@@ -74,7 +74,11 @@ export function createCardCache({ indexedDB = globalThis.indexedDB, openTimeoutM
         READ_TIMEOUT_MS,
         null,
       );
-      return Array.isArray(record?.cards) ? record.cards : null;
+      if (!Array.isArray(record?.cards)) return null;
+      if (minSavedAt > 0 && (!record.savedAt || record.savedAt < minSavedAt)) {
+        return null;
+      }
+      return record.cards;
     } catch {
       return null;
     }
@@ -102,11 +106,13 @@ export function createCardCache({ indexedDB = globalThis.indexedDB, openTimeoutM
   return {
     /**
      * Cached cards for a set, or null. On a miss, a leftover localStorage
-     * entry for that set is migrated and returned.
+     * entry for that set is migrated and returned (unless `minSavedAt` requires
+     * a snapshot newer than a legacy entry without a timestamp).
      */
-    async get(setCode, storage = defaultLocalStorage()) {
-      const cards = await read(setCode);
+    async get(setCode, storage = defaultLocalStorage(), { minSavedAt = 0 } = {}) {
+      const cards = await read(setCode, minSavedAt);
       if (cards) return cards;
+      if (minSavedAt > 0) return null;
       try {
         if (storage?.getItem(`${LEGACY_PREFIX}${setCode}`) == null) return null;
         return await migrateKey(storage, `${LEGACY_PREFIX}${setCode}`);

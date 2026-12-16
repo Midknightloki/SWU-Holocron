@@ -264,10 +264,9 @@ export default function App() {
       const registry = await CardService.getSetRegistry();
       if (registry.length > 0) setSetRegistry(registry);
 
-      const sets = await CardService.getAvailableSets();
+      const sets = await CardService.getAvailableSets({ minTimestamp: lastSync || 0 });
       if (sets.length > 0) {
         setAvailableSets(sets);
-        localStorage.setItem('swu-available-sets', JSON.stringify(sets));
       }
     };
 
@@ -277,7 +276,7 @@ export default function App() {
       const interval = setInterval(discoverSets, 60 * 60 * 1000);
       return () => clearInterval(interval);
     }
-  }, [hasVisited, user]);
+  }, [hasVisited, user, lastSync]);
 
   // Collection Data Listener
   useEffect(() => {
@@ -325,12 +324,13 @@ export default function App() {
     if (hasVisited && user) {
       loadSetData();
     }
-  }, [activeSet, hasVisited, user]);
+  }, [activeSet, hasVisited, user, lastSync]);
 
   const loadSetData = async (force = false) => {
     setLoading(true);
     setError(null);
     setReconstructedData(false);
+    const minSavedAt = lastSync || 0;
 
     try {
       // Special case: "All Sets" — combine data from all available sets
@@ -339,7 +339,7 @@ export default function App() {
         for (const setCode of availableSets) {
           // Cached set, or fetched now and cached for next time.
           try {
-            const { cards: setCardList } = await loadSet(setCode);
+            const { cards: setCardList } = await loadSet(setCode, { minSavedAt });
             allCards.push(...setCardList);
           } catch (e) {
             console.warn(`[All Sets] Could not fetch ${setCode}:`, e);
@@ -362,9 +362,9 @@ export default function App() {
         return;
       }
 
-      // 1. IndexedDB cache (no TTL), else 2. fetch through the service and cache.
+      // 1. IndexedDB cache (invalidated when lastFullSync advances), else 2. fetch and cache.
       // @environment:web-indexeddb
-      const { cards: loaded } = await loadSet(activeSet, { force });
+      const { cards: loaded } = await loadSet(activeSet, { force, minSavedAt });
       setCards(loaded);
     } catch (e) {
       console.error(e);

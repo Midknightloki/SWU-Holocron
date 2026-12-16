@@ -82,22 +82,18 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: SWU-Holocron/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      # Playwright is a devDependency, but `npm ci` installs the package, not the
-      # browser binary the scrape step drives.
-      - name: Install Playwright Chromium
-        if: github.event.inputs.skip_scrape != 'true'
-        run: npx playwright install --with-deps chromium
-
       # Single entry point. Do NOT call seedCardDatabase.js directly here: the
       # seeder writes the same `data` doc that reconcile composes, so a
       # seeder-only run silently discards every official-site correction.
+      # scrapeOfficialCards.js now queries back.starwarsunlimited.com's JSON API
+      # directly over HTTPS (no Playwright Chromium install needed).
       # cardDbSync.js enforces seed -> scrape -> reconcile -> verify in order.
       - name: Run full card database sync
         run: node scripts/cardDbSync.js ${{ github.event.inputs.skip_scrape == 'true' && '--skip-scrape' || '' }}

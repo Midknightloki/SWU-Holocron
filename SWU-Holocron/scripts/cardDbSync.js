@@ -36,8 +36,21 @@ const scrapeOnly = process.argv.includes('--scrape-only');
 
 const RECONCILE_FIELDS = [
   'Name', 'Subtitle', 'Cost', 'Power', 'HP', 'FrontText', 'BackText',
-  'Type', 'Rarity', 'Unique', 'Aspects', 'Traits', 'Keywords', 'Arena', 'DoubleSided'
+  'Type', 'Rarity', 'Unique', 'Aspects', 'Traits', 'Keywords', 'Arenas', 'DoubleSided'
 ];
+
+function calculateCardsHash(cards) {
+  const sorted = (Array.isArray(cards) ? cards : [])
+    .map((c) => `${c.Set}|${c.Number}|${c.Name}|${c.FrontText || ''}`)
+    .sort()
+    .join('::');
+  let hash = 0;
+  for (let i = 0; i < sorted.length; i += 1) {
+    hash = ((hash << 5) - hash) + sorted.charCodeAt(i);
+    hash &= hash;
+  }
+  return hash.toString(36);
+}
 
 function runStep(label, command) {
   const start = Date.now();
@@ -124,7 +137,37 @@ async function reconcile() {
         ]);
 
         if (!dataSnap.exists) {
-          console.log(`  ${set.code}: no API data doc, skipping`);
+          if (!officialSnap.exists) {
+            console.log(`  ${set.code}: no API or official data doc, skipping`);
+            continue;
+          }
+
+          const officialData = officialSnap.data();
+          const officialCards = (officialData?.cards || []).map((c) => ({
+            ...c,
+            Set: c.Set || set.code,
+            source: 'official-site',
+          }));
+
+          if (officialCards.length === 0) {
+            console.log(`  ${set.code}: official data doc empty, skipping`);
+            continue;
+          }
+
+          await dataDocRef.set({
+            code: set.code,
+            name: set.name || officialData?.name || set.code,
+            totalCards: officialCards.length,
+            lastSync: Date.now(),
+            syncVersion: '1.0',
+            syncSource: 'starwarsunlimited.com',
+            dataHash: calculateCardsHash(officialCards),
+            cards: officialCards,
+          });
+
+          addedCards.push(...officialCards.map((c) => ({ set: set.code, number: c.Number, name: c.Name })));
+          console.log(`  ${set.code}: published ${officialCards.length} card(s) from official site (absent from swu-db)`);
+          setsProcessed++;
           continue;
         }
 
@@ -149,7 +192,12 @@ async function reconcile() {
         refusedOverrides.push(...(result.refused || []));
 
         if (result.overrides.length > 0 || result.added.length > 0) {
-          await dataDocRef.update({ cards: result.cards });
+          await dataDocRef.update({
+            cards: result.cards,
+            totalCards: result.cards.length,
+            dataHash: calculateCardsHash(result.cards),
+            lastSync: Date.now(),
+          });
           const parts = [];
           if (result.overrides.length) parts.push(`${result.overrides.length} field(s) overridden`);
           if (result.added.length) parts.push(`${result.added.length} card(s) added from official`);
@@ -161,6 +209,37 @@ async function reconcile() {
         setsProcessed++;
       } catch (error) {
         console.error(`  ${set.code}: ERROR - ${error.message}`);
+      }
+    }
+
+    // Refresh cardDatabase/metadata if official-only cards or sets were added,
+    // so client cache invalidation (`lastFullSync`) and admin card totals reflect
+    // sets published during reconciliation (such as G26).
+    if (addedCards.length > 0 || overrides.length > 0) {
+      try {
+        const metaRef = db.collection('artifacts')
+          .doc(APP_ID)
+          .collection('public')
+          .doc('data')
+          .collection('cardDatabase')
+          .doc('metadata');
+        const metaSnap = await metaRef.get();
+        const prevMeta = metaSnap.exists ? metaSnap.data() : {};
+        const setVersions = { ...(prevMeta.setVersions || {}) };
+        for (const c of addedCards) {
+          if (c?.set) setVersions[c.set] = '1.0';
+        }
+        await metaRef.set(
+          {
+            lastFullSync: Date.now(),
+            syncStatus: 'healthy',
+            setVersions,
+            totalCards: (prevMeta.totalCards || 0) + addedCards.length,
+          },
+          { merge: true }
+        );
+      } catch (metaErr) {
+        console.warn(`  Could not refresh metadata after reconcile: ${metaErr.message}`);
       }
     }
 

@@ -107,3 +107,80 @@ export function groupSetsForDisplay(registry) {
     promoSets: list.filter((s) => !s.isBaseSet),
   };
 }
+
+const NON_BASE_NAME_PATTERN =
+  /\b(promo|promos|weekly play|gift box|judge|convention|exclusive|gamegenic|showdown|qualifier|prerelease)\b/i;
+
+/**
+ * Infer whether an official-only expansion is a full base/spotlight set rather
+ * than a promo, Gift Box, or organized-play release.
+ *
+ * @param {{name?:string, cardCount?:number|null}} set
+ * @returns {boolean}
+ */
+export function inferIsBaseSet(set) {
+  const name = String(set?.name || '');
+  if (NON_BASE_NAME_PATTERN.test(name)) return false;
+  return Number(set?.cardCount || 0) >= 50;
+}
+
+/**
+ * Sort a normalized set registry deterministically (releaseDate ascending, then
+ * undated sets alphabetically by code — matching normalizeSetCatalog).
+ *
+ * @param {Array} sets
+ * @returns {Array}
+ */
+export function sortSetRegistry(sets) {
+  return [...sets].sort((a, b) => {
+    if (a.releaseDate && b.releaseDate) {
+      if (a.releaseDate !== b.releaseDate) return a.releaseDate < b.releaseDate ? -1 : 1;
+      return a.code < b.code ? -1 : 1;
+    }
+    if (a.releaseDate) return -1;
+    if (b.releaseDate) return 1;
+    return a.code < b.code ? -1 : 1;
+  });
+}
+
+/**
+ * Merge expansions discovered on starwarsunlimited.com into the swu-db set
+ * registry so official-only releases (e.g. `G26` — 2026 Gift Box) appear in the
+ * app immediately instead of waiting until swu-db catalogues them.
+ *
+ * Existing swu-db entries win when both sources know a set code.
+ *
+ * @param {Array} registry normalized swu-db registry
+ * @param {Array<{code:string,name?:string,releaseDate?:string|null,cardCount?:number|null,isBaseSet?:boolean}>} officialSets
+ * @returns {{registry: Array, added: Array}}
+ */
+export function mergeOfficialSetsIntoRegistry(registry = [], officialSets = []) {
+  const base = Array.isArray(registry) ? [...registry] : [];
+  const seen = new Set(base.map((s) => String(s?.code || '').trim().toUpperCase()).filter(Boolean));
+  const added = [];
+
+  for (const raw of Array.isArray(officialSets) ? officialSets : []) {
+    const code = typeof raw?.code === 'string' ? raw.code.trim().toUpperCase() : '';
+    if (!code || seen.has(code) || LEGACY_SET_CODES.includes(code)) continue;
+    seen.add(code);
+
+    const isoDate =
+      typeof raw.releaseDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.releaseDate)
+        ? raw.releaseDate.slice(0, 10)
+        : parseReleaseDate(raw.releaseDate);
+
+    const entry = {
+      code,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : code,
+      releaseDate: isoDate || null,
+      isBaseSet: typeof raw.isBaseSet === 'boolean' ? raw.isBaseSet : inferIsBaseSet(raw),
+      cardCount: Number.isFinite(raw.cardCount) ? raw.cardCount : null,
+      parentSetId: null,
+    };
+
+    base.push(entry);
+    added.push(entry);
+  }
+
+  return { registry: sortSetRegistry(base), added };
+}

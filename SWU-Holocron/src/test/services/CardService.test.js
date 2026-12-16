@@ -104,6 +104,30 @@ describe('CardService', () => {
       expect(CardService.getCardImage('SOR', '059')).toContain('/cards/SOR/059?');
     });
 
+    it('uses registered official CDN FrontArt/BackArt for official-only sets like G26', () => {
+      CardService.clearCardArtOverrides();
+      CardService.registerCardArt([
+        {
+          Set: 'G26',
+          Number: '001',
+          source: 'official-site',
+          FrontArt: 'https://cdn.svc.asmodee.net/g26-001.png',
+          BackArt: null,
+        },
+        {
+          Set: 'SOR',
+          Number: '001',
+          FrontArt: 'https://cdn.swu-db.com/images/cards/SOR/001.png',
+        },
+      ]);
+
+      expect(CardService.getCardImage('G26', '001')).toBe('https://cdn.svc.asmodee.net/g26-001.png');
+      expect(CardService.getCardImage('G26', '1')).toBe('https://cdn.svc.asmodee.net/g26-001.png');
+      // Standard swu-db sets keep using the swu-db image endpoint
+      expect(CardService.getCardImage('SOR', '001')).toContain('/cards/SOR/001?format=image');
+      CardService.clearCardArtOverrides();
+    });
+
     it('should have fetchWithTimeout method', () => {
       expect(CardService.fetchWithTimeout).toBeDefined();
       expect(typeof CardService.fetchWithTimeout).toBe('function');

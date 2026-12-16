@@ -150,7 +150,13 @@ async function compareWithAPIData() {
         .doc('data');
 
       const docSnap = await docRef.get();
-      const storedCards = docSnap.exists ? docSnap.data().cards : [];
+      const docData = docSnap.exists ? docSnap.data() : {};
+      const storedCards = docData.cards || [];
+
+      if (docData.syncSource === 'starwarsunlimited.com') {
+        console.log(`ℹ️  ${set.code} - official-only set (${storedCards.length} cards), skipping swu-db comparison`);
+        continue;
+      }
 
       // Placeholders stand in for cards the catalogue lists and no source
       // describes, so they must not be compared against the API -- they would

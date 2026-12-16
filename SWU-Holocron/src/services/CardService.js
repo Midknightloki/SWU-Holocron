@@ -7,12 +7,51 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 // no file for those (403), and a foil's art is its non-foil printing's.
 const imageNumber = (number) => String(number).replace(/^(\d+)F$/i, '$1');
 
+const artOverrideKey = (set, number) => {
+  const cleanSet = String(set || '').trim().toUpperCase();
+  const baseNum = imageNumber(number).trim().toUpperCase();
+  const match = baseNum.match(/^(\d+)(.*)$/);
+  const padded = match ? `${match[1].padStart(3, '0')}${match[2]}` : baseNum;
+  return `${cleanSet}_${padded}`;
+};
+
+// Official-only sets (e.g. G26 — 2026 Gift Box) do not exist on swu-db's image
+// endpoint (404), so we index their official Asmodee CDN FrontArt/BackArt URLs
+// as sets load.
+const officialArtOverrides = new Map();
+
+const NON_BASE_FALLBACK_CODES = new Set([...LEGACY_SET_CODES, 'G26']);
+
 export const CardService = {
   getCollectionId: (set, number, isFoil) => `${set}_${number}_${isFoil ? 'foil' : 'std'}`,
 
-  getCardImage: (set, number) => `${API_BASE}/cards/${set}/${imageNumber(number)}?format=image`,
+  registerCardArt: (cards) => {
+    if (!Array.isArray(cards)) return;
+    for (const card of cards) {
+      if (!card || !card.Set || card.Number == null) continue;
+      const isOfficialOnly =
+        card.source === 'official-site' ||
+        String(card.FrontArt || '').includes('cdn.svc.asmodee.net');
+      if (!isOfficialOnly) continue;
+      if (!card.FrontArt && !card.BackArt) continue;
+      officialArtOverrides.set(artOverrideKey(card.Set, card.Number), {
+        front: card.FrontArt || null,
+        back: card.BackArt || null,
+      });
+    }
+  },
 
-  getBackImage: (set, number) => `${API_BASE}/cards/${set}/${imageNumber(number)}?format=image&face=back`,
+  clearCardArtOverrides: () => {
+    officialArtOverrides.clear();
+  },
+
+  getCardImage: (set, number) =>
+    officialArtOverrides.get(artOverrideKey(set, number))?.front ||
+    `${API_BASE}/cards/${set}/${imageNumber(number)}?format=image`,
+
+  getBackImage: (set, number) =>
+    officialArtOverrides.get(artOverrideKey(set, number))?.back ||
+    `${API_BASE}/cards/${set}/${imageNumber(number)}?format=image&face=back`,
 
   /**
    * When the card database last synced (every weekly or manual run writes
@@ -49,7 +88,7 @@ export const CardService = {
     const fallback = () => SETS.map((s) => ({
       code: s.code,
       name: s.name,
-      isBaseSet: !LEGACY_SET_CODES.includes(s.code),
+      isBaseSet: !NON_BASE_FALLBACK_CODES.has(s.code),
       releaseDate: null,
       cardCount: null,
       parentSetId: null,
@@ -86,14 +125,18 @@ export const CardService = {
    * @environment:web-localstorage
    * @returns {Promise<string[]>}
    */
-  getAvailableSets: async () => {
+  getAvailableSets: async ({ minTimestamp = 0 } = {}) => {
     const cacheKey = 'swu-available-sets';
 
     const cached = localStorage.getItem(cacheKey);
     if (cached) {
       try {
         const { sets, timestamp } = JSON.parse(cached);
-        if (Array.isArray(sets) && Date.now() - timestamp < 24 * 60 * 60 * 1000) {
+        if (
+          Array.isArray(sets) &&
+          timestamp >= minTimestamp &&
+          Date.now() - timestamp < 24 * 60 * 60 * 1000
+        ) {
           return sets;
         }
       } catch (e) {
@@ -142,6 +185,7 @@ export const CardService = {
 
         if (docSnap.exists()) {
           const data = docSnap.data();
+          CardService.registerCardArt(data.cards);
           console.log(`✓ Loaded ${data.totalCards} cards from Firestore (${setCode})`);
           return {
             data: data.cards,

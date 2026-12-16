@@ -3,6 +3,7 @@ import {
   normalizeSetCatalog,
   parseReleaseDate,
   LEGACY_SET_CODES,
+  mergeOfficialSetsIntoRegistry,
 } from '../../setCatalog.js';
 import apiSets from '../fixtures/swu-db-sets.json';
 
@@ -114,5 +115,26 @@ describe('LEGACY_SET_CODES', () => {
     // are orphaned.
     expect(LEGACY_SET_CODES).toContain('PROMO');
     expect(LEGACY_SET_CODES).toContain('OTHER');
+  });
+});
+
+describe('mergeOfficialSetsIntoRegistry', () => {
+  it('adds official-only sets (e.g. G26 2026 Gift Box) without overwriting existing swu-db entries', () => {
+    const base = normalizeSetCatalog(apiSets);
+    const { registry, added } = mergeOfficialSetsIntoRegistry(base, [
+      { code: 'IC27', name: 'Icons 2027 Edition', releaseDate: '2026-11-20', cardCount: 567 },
+      { code: 'G26', name: '2026 Gift Box', releaseDate: '2026-11-25', cardCount: 3 },
+    ]);
+
+    expect(added.map((s) => s.code)).toEqual(['G26']);
+    const g26 = registry.find((s) => s.code === 'G26');
+    expect(g26).toEqual({
+      code: 'G26',
+      name: '2026 Gift Box',
+      releaseDate: '2026-11-25',
+      isBaseSet: false,
+      cardCount: 3,
+      parentSetId: null,
+    });
   });
 });
