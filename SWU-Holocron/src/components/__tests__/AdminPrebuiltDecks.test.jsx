@@ -63,9 +63,16 @@ describe('AdminPrebuiltDecks', () => {
   });
 
   it('marks a personal deck as not a precon, and accepts a changed deck', async () => {
+    m.ignore.mockImplementationOnce(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return { ok: true };
+    });
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: 'Not a precon: Aggression' }));
-    await waitFor(() => expect(m.ignore).toHaveBeenCalledWith('2963'));
+    await waitFor(() => {
+      expect(m.ignore).toHaveBeenCalledWith('2963');
+      expect(screen.getByRole('button', { name: 'Accept changes to Vader Preset' })).not.toBeDisabled();
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Accept changes to Vader Preset' }));
     await waitFor(() => expect(m.acceptChanges).toHaveBeenCalledWith('149318'));
   });
@@ -86,13 +93,23 @@ describe('AdminPrebuiltDecks', () => {
   });
 
   it('adds a deck from a link and explains a bad one', async () => {
+    m.addFromLink.mockImplementationOnce(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return { ok: true, id: 5 };
+    });
     renderTab();
     const input = await screen.findByLabelText('sw-unlimited-db deck link');
+    const fetchBtn = screen.getByRole('button', { name: 'Fetch deck' });
     fireEvent.change(input, { target: { value: 'https://sw-unlimited-db.com/decks/5' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Fetch deck' }));
-    await waitFor(() => expect(m.addFromLink).toHaveBeenCalledWith('https://sw-unlimited-db.com/decks/5', { loadKnownIds }));
+    fireEvent.click(fetchBtn);
+    await waitFor(() => {
+      expect(m.addFromLink).toHaveBeenCalledWith('https://sw-unlimited-db.com/decks/5', { loadKnownIds });
+      expect(input).toHaveValue('');
+      expect(fetchBtn).not.toBeDisabled();
+    });
     m.addFromLink.mockResolvedValueOnce({ error: 'bad-link' });
-    fireEvent.click(screen.getByRole('button', { name: 'Fetch deck' }));
+    fireEvent.change(input, { target: { value: 'not-a-deck-link' } });
+    fireEvent.click(fetchBtn);
     expect(await screen.findByText("That isn't a sw-unlimited-db deck link.")).toBeInTheDocument();
   });
 });
